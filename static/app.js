@@ -73,7 +73,7 @@ const post = (url, body) =>
   api(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
 function coinImg(id, symbol, size = "") {
-  return `<span class="coin ${size}"><img src="${COIN(id)}" alt="" loading="lazy" onerror="this.replaceWith(document.createTextNode('${String(symbol || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 4)}'))" /></span>`;
+  return `<span class="coin ${size}" aria-hidden="true"><img src="${COIN(id)}" alt="" loading="lazy" onerror="this.replaceWith(document.createTextNode('${String(symbol || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 4)}'))" /></span>`;
 }
 
 /* ---------- Reading an asset ---------- */
@@ -94,7 +94,7 @@ function candle(a, delay = 0) {
 
 function tenDots(r) {
   if (r.k === null) return "";
-  return `<span class="ten ${r.cls}" title="${esc(r.note)}" aria-label="${esc(r.note)}">${Array.from({ length: 10 }, (_, i) => `<i class="${i < r.k ? "on" : ""}"></i>`).join("")}</span>`;
+  return `<span class="ten ${r.cls}" title="${esc(r.note)}" aria-hidden="true">${Array.from({ length: 10 }, (_, i) => `<i class="${i < r.k ? "on" : ""}"></i>`).join("")}</span>`;
 }
 
 /* ---------- Navigation ---------- */
@@ -229,33 +229,27 @@ function rowHtml(a, delay) {
   const t = a.technical || {};
   const meta =
     state.mode === "simple"
-      ? `<div class="r-meta"><span class="pill ${r.warn ? "warn" : r.cls}">${r.warn ? "Cayendo" : r.word}</span>${tenDots(r)}</div>`
-      : `<p class="r-tech">Z ${esc(t.z_score_30d)}&nbsp;&nbsp;RSI ${esc(t.rsi_14)}&nbsp;&nbsp;P90 ${esc(t.percentile_90d)}%&nbsp;&nbsp;N ${esc(t.sample_events)}${a.ai ? `&nbsp;&nbsp;IA ${Math.round(a.ai.probability * 100)}%` : ""}</p>`;
+      ? `<span class="r-meta"><span class="pill ${r.warn ? "warn" : r.cls}">${r.warn ? "Cayendo" : r.word}</span>${tenDots(r)}<span class="sr-only">${esc(r.note)}</span></span>`
+      : `<span class="r-tech">Z ${esc(t.z_score_30d)}&nbsp;&nbsp;RSI ${esc(t.rsi_14)}&nbsp;&nbsp;P90 ${esc(t.percentile_90d)}%&nbsp;&nbsp;N ${esc(t.sample_events)}${a.ai ? `&nbsp;&nbsp;IA ${Math.round(a.ai.probability * 100)}%` : ""}</span>`;
   return `
-    <li class="row" tabindex="0" role="button" data-open="${esc(a.id)}" aria-label="${esc(a.name)}: ${esc(r.word)}. ${esc(r.note)}">
+    <li><button type="button" class="row" data-open="${esc(a.id)}">
       ${candle(a, delay)}
       ${coinImg(a.id, a.symbol)}
-      <div>
+      <span class="r-main">
         <span class="r-name">${esc(a.name)}</span><span class="r-sym">${esc(a.symbol)}</span>
         ${meta}
-      </div>
-      <div class="r-right">
-        <div class="r-price">${money(a.price)}</div>
-        <div class="r-chg">${pct(a.percent_change_24h)}</div>
-      </div>
-    </li>`;
+      </span>
+      <span class="r-right">
+        <span class="r-price">${money(a.price)}</span>
+        <span class="r-chg">${pct(a.percent_change_24h)}</span>
+      </span>
+    </button></li>`;
 }
 
 function bindRows(root) {
   root.querySelectorAll("[data-open]").forEach((el) => {
     const go = () => openDetail(el.dataset.open);
     el.addEventListener("click", go);
-    el.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        go();
-      }
-    });
   });
 }
 
@@ -284,14 +278,14 @@ async function runSearch(q) {
     list.innerHTML = results
       .map(
         (r) => `
-        <li class="row row-search" tabindex="0" role="button" data-open="${esc(r.id)}" aria-label="${esc(r.name)}">
+        <li><button type="button" class="row row-search" data-open="${esc(r.id)}">
           ${coinImg(r.id, r.symbol)}
-          <div><span class="r-name">${esc(r.name)}</span><span class="r-sym">${esc(r.symbol)}</span></div>
-          <div class="r-right">
-            <div class="r-price">${r.price ? money(r.price) : ""}</div>
-            ${r.price ? `<div class="r-chg">${pct(r.percent_change_24h)}</div>` : ""}
-          </div>
-        </li>`
+          <span class="r-main"><span class="r-name">${esc(r.name)}</span><span class="r-sym">${esc(r.symbol)}</span></span>
+          <span class="r-right">
+            <span class="r-price">${r.price ? money(r.price) : ""}</span>
+            ${r.price ? `<span class="r-chg">${pct(r.percent_change_24h)}</span>` : ""}
+          </span>
+        </button></li>`
       )
       .join("");
     bindRows(list);
@@ -700,14 +694,14 @@ function renderAI(d) {
               const act = ACTION[t.action];
               const pv = Math.round(t.probability * 100);
               return `
-              <li class="row row-search" tabindex="0" role="button" data-open="${esc(t.id)}" aria-label="${esc(t.name)}: ${act.label}, ${pv}%">
+              <li><button type="button" class="row row-search" data-open="${esc(t.id)}">
                 ${coinImg(t.id, t.symbol)}
-                <div>
+                <span class="r-main">
                   <span class="r-name">${esc(t.name)}</span>
-                  <div class="pbar"><i class="${act.cls}" style="width:${pv}%"></i></div>
-                </div>
-                <div class="r-right"><span class="pill ${act.cls}">${act.label}</span><div class="r-chg">${pv}%</div></div>
-              </li>`;
+                  <span class="pbar" aria-hidden="true"><i class="${act.cls}" style="width:${pv}%"></i></span>
+                </span>
+                <span class="r-right"><span class="pill ${act.cls}">${act.label}</span><span class="r-chg">${pv}%</span></span>
+              </button></li>`;
             })
             .join("")}
         </ol>

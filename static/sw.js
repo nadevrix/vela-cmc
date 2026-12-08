@@ -1,9 +1,9 @@
-const CACHE_NAME = "vela-v9";
+const CACHE_NAME = "vela-v10";
 const CORE_ASSETS = [
   "/",
-  "/static/styles.css?v=9",
-  "/static/app.js?v=9",
-  "/static/assets/logo.svg?v=9",
+  "/static/styles.css?v=10",
+  "/static/app.js?v=10",
+  "/static/assets/logo.svg?v=10",
   "/static/assets/icon-192.png",
   "/manifest.json"
 ];
