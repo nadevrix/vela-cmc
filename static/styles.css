@@ -624,3 +624,43 @@ button.row {
   overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
 }
 .asof { min-height: 18px; }
+
+/* ===================== Small phones (iPhone SE, compact Androids) ===================== */
+.sim-results { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.sim-card { min-width: 0; }
+.sim-card strong { overflow-wrap: anywhere; }
+@media (max-width: 400px) {
+  .app, .sheet-inner { padding-left: 16px; padding-right: 16px; }
+  .coin-chips { margin-left: -16px; margin-right: -16px; padding-left: 16px; padding-right: 16px; }
+  .sim-card { grid-template-columns: 1fr; padding: 12px 14px; }
+  .sim-card .ico { display: none; }
+  .sim-card strong { font-size: 20px; }
+  .market-line, .view-title { font-size: 26px; }
+  .mood { grid-template-columns: 100px 1fr; column-gap: 12px; }
+  .gauge { width: 100px; height: 60px; }
+  .mood-num { font-size: 34px; }
+  .verdict-word { font-size: 38px; }
+  .big-ratio strong { font-size: 38px; }
+  .kpis { gap: 16px; }
+  .kpi strong { font-size: 21px; }
+  .tabs { gap: 0; padding-left: 4px; padding-right: 4px; }
+  .tabs button { font-size: 11px; }
+  .bar-row { grid-template-columns: 7.5em 1fr 2.6em; }
+}
+@media (max-width: 340px) {
+  .r-sym { display: none; }
+  .row { gap: 10px; }
+  .coin { width: 30px; height: 30px; }
+  .row { grid-template-columns: 14px 30px 1fr auto; }
+  .row-search, .ai-rows .row { grid-template-columns: 30px 1fr auto; }
+  .ten i { width: 5px; height: 5px; }
+}
+
+/* The Easy/Technical switch only changes the coin list and the coin detail. */
+body[data-view="ai"] .toggle,
+body[data-view="search"] .toggle,
+body[data-view="alerts"] .toggle,
+body[data-view="api"] .toggle { visibility: hidden; }
+.error-state { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: baseline; }
+
+.c-tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 2px; }
