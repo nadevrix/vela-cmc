@@ -9,6 +9,7 @@ os.environ["NTFY_TOPIC"] = ""
 os.environ["TELEGRAM_BOT_TOKEN"] = ""
 
 import asyncio
+import re
 import tempfile
 import unittest
 from datetime import UTC, datetime
@@ -17,8 +18,8 @@ from unittest import mock
 
 from fastapi.testclient import TestClient
 
-from app import notifier
-from app.cmc_client import CMCClient, _extract_quotes, _rescale_quotes
+from app import notifier, snapshot
+from app.cmc_client import CMCClient, _extend_to_today, _extract_quotes, _rescale_quotes
 from app.main import app
 from app.preview_data import get_preview_historical
 from app.stats_engine import analyze_asset, simulate_signal_strategy
@@ -118,6 +119,54 @@ class VelaAPITests(unittest.TestCase):
         body = self.client.get("/api/asset/BTC").json()
         self.assertIn(body["asset"]["history"]["source"], ("cmc", "simulated", "simulated_generic"))
         self.assertGreater(body["asset"]["history"]["points"], 10)
+
+
+class SnapshotFallbackTests(unittest.TestCase):
+    """When the plan refuses a call, real snapshot data is used instead of demo data."""
+
+    def setUp(self) -> None:
+        if not snapshot.available():
+            self.skipTest("no snapshot file")
+        self.client = CMCClient()
+        plan_error = RuntimeError("CMC x: Your API Key subscription plan doesn't support this endpoint.")
+        self.patches = [
+            mock.patch("app.cmc_client.get_settings", return_value=mock.Mock(is_live_cmc=True)),
+            mock.patch.object(self.client, "_request_live", side_effect=plan_error),
+        ]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self) -> None:
+        for p in self.patches:
+            p.stop()
+
+    def test_history_comes_from_snapshot(self) -> None:
+        res = asyncio.run(self.client.get_historical_quotes(1, days=180, live_price=12345.0))
+        self.assertEqual(res["source"], "cmc_snapshot")
+        self.assertEqual(res["snapshot_at"], snapshot.taken_at())
+        self.assertGreaterEqual(len(res["quotes"]), 180)
+
+    def test_old_snapshot_is_extended_with_todays_price(self) -> None:
+        old = [{"timestamp": "2026-01-01T00:00:00Z", "quote": {"USD": {"price": 1.0}}}]
+        extended = _extend_to_today(old, live_price=2.0)
+        self.assertEqual(len(extended), 2)
+        self.assertEqual(extended[-1]["quote"]["USD"]["price"], 2.0)
+        self.assertEqual(_extend_to_today(old, live_price=None), old)
+
+    def test_listings_info_and_dex_come_from_snapshot(self) -> None:
+        listings = asyncio.run(self.client.get_listings(limit=10))
+        self.assertEqual(listings["mode"], "snapshot")
+        self.assertTrue(any(x["symbol"] == "BTC" for x in listings["data"]))
+        info = asyncio.run(self.client.get_asset_info(1))
+        self.assertEqual(info["mode"], "snapshot")
+        dex = asyncio.run(self.client.get_dex_markets(1, info["data"]))
+        self.assertTrue(dex["pairs"])
+        self.assertEqual(dex["snapshot_at"], snapshot.taken_at())
+
+    def test_snapshot_holds_no_secrets(self) -> None:
+        raw = snapshot.SNAPSHOT_PATH.read_text(encoding="utf-8")
+        self.assertNotIn("X-CMC_PRO_API_KEY", raw)
+        self.assertIsNone(re.search(r"\b[0-9a-f]{32}\b", raw), "looks like an API key")
 
 
 class FallbackAndParsingTests(unittest.TestCase):

@@ -7,6 +7,7 @@ from typing import Any
 
 import httpx
 
+from app import snapshot
 from app.cache import SimpleDiskCache
 from app.config import get_settings
 from app.preview_data import (
@@ -84,6 +85,9 @@ class CMCClient:
             )
             return cached.get("data"), True
 
+        if endpoint in self.unsupported_endpoints:
+            raise RuntimeError(f"CMC {endpoint}: not included in the current plan")
+
         url = f"{settings.cmc_base_url}{endpoint}"
         headers = {
             "X-CMC_PRO_API_KEY": settings.cmc_pro_api_key.strip(),
@@ -101,6 +105,8 @@ class CMCClient:
                 msg = status_info.get("error_message") or f"HTTP {resp.status_code}"
                 raise RuntimeError(f"CMC {endpoint}: {msg}")
         except Exception as exc:
+            if _is_plan_error(exc):
+                self.unsupported_endpoints.add(endpoint)
             self._record_call(
                 endpoint,
                 params,
@@ -132,6 +138,13 @@ class CMCClient:
                 data, cached = await self._request_live(endpoint, params, settings.cache_ttl_listings_seconds)
                 return {"mode": "live", "cached": cached, "endpoint": endpoint, "data": data}
             except Exception as exc:
+                if snapshot.available():
+                    return {
+                        "mode": "snapshot",
+                        "snapshot_at": snapshot.taken_at(),
+                        "endpoint": endpoint,
+                        "data": snapshot.listings()[:limit],
+                    }
                 return {
                     "mode": "preview",
                     "warning": f"No se pudo consultar CMC en vivo ({exc}). Mostrando vista previa.",
@@ -149,8 +162,6 @@ class CMCClient:
         endpoint = "/v1/cryptocurrency/trending/gainers-losers"
         if settings.is_live_cmc:
             try:
-                if endpoint in self.unsupported_endpoints:
-                    raise RuntimeError("endpoint no incluido en el plan")
                 gainers_data, _ = await self._request_live(
                     endpoint,
                     {
@@ -179,9 +190,7 @@ class CMCClient:
                     "gainers": gainers_data,
                     "losers": losers_data,
                 }
-            except Exception as exc:
-                if "plan doesn't support" in str(exc) or "subscription plan" in str(exc):
-                    self.unsupported_endpoints.add(endpoint)
+            except Exception:
                 # Fallback to sorting top listings if plan doesn't support gainers-losers
                 listings = (await self.get_listings(limit=30))["data"]
                 key = f"percent_change_{time_period}"
@@ -254,6 +263,17 @@ class CMCClient:
                     if "API Key" in last_error or "rate limit" in last_error.lower():
                         break  # a shorter window will not help
 
+        if settings.is_live_cmc and snapshot.history(asset_id):
+            return {
+                "mode": "snapshot",
+                "source": "cmc_snapshot",
+                "snapshot_at": snapshot.taken_at(),
+                "cached": False,
+                "endpoint": endpoint,
+                "days": days,
+                "quotes": _extend_to_today(snapshot.history(asset_id), live_price),
+            }
+
         known = asset_id in {a["id"] for a in PREVIEW_ASSETS}
         quotes = get_preview_historical(asset_id, days=days)
         if live_price and live_price > 0 and quotes:
@@ -284,13 +304,9 @@ class CMCClient:
 
         if settings.is_live_cmc:
             try:
-                if endpoint in self.unsupported_endpoints:
-                    raise RuntimeError("endpoint no incluido en el plan")
                 data, cached = await self._request_live(endpoint, params, settings.cache_ttl_markets_seconds)
                 return {"mode": "live", "cached": cached, "endpoint": endpoint, "data": data}
             except Exception as exc:
-                if "plan doesn't support" in str(exc) or "subscription plan" in str(exc):
-                    self.unsupported_endpoints.add(endpoint)
                 return {
                     "mode": "preview",
                     "warning": f"No se pudieron consultar los mercados en CMC ({exc})",
@@ -331,6 +347,8 @@ class CMCClient:
                 calls.append((net, self._request_live(endpoint, params, settings.cache_ttl_markets_seconds)))
 
         results = await asyncio.gather(*[c for _, c in calls], return_exceptions=True)
+        if calls and all(isinstance(r, Exception) for r in results) and snapshot.dex_pairs(asset_id):
+            return {"endpoint": endpoint, "pairs": snapshot.dex_pairs(asset_id), "snapshot_at": snapshot.taken_at()}
         pairs: list[dict[str, Any]] = []
         seen: set[str] = set()
         for (net, _), res in zip(calls, results, strict=True):
@@ -373,6 +391,8 @@ class CMCClient:
                     return {"mode": "live", "cached": cached, "endpoint": endpoint, "data": node}
             except Exception:
                 pass
+            if snapshot.info(asset_id):
+                return {"mode": "snapshot", "cached": False, "endpoint": endpoint, "data": snapshot.info(asset_id)}
 
         data = get_preview_info(asset_id) if _is_preview_asset(asset_id) else {}
         self._record_call(endpoint, params, mode="preview", from_cache=False, sample_snippet=_trim_snippet(data))
@@ -423,6 +443,9 @@ class CMCClient:
                         }
         except Exception:
             pass
+
+        if settings.is_live_cmc and snapshot.fear_greed():
+            return {"mode": "snapshot", "cached": False, "endpoint": endpoint, "data": snapshot.fear_greed()}
 
         fg = get_preview_fear_greed()
         self._record_call(endpoint, {}, mode="preview", from_cache=False, sample_snippet=fg)
@@ -542,6 +565,24 @@ def _trim_snippet(data: Any) -> Any:
             return copy
         return data
     return data
+
+
+def _is_plan_error(exc: Exception) -> bool:
+    """CMC answers 1006 ("Your API Key subscription plan doesn't support this endpoint")."""
+    msg = str(exc)
+    return "plan doesn't support" in msg or "subscription plan" in msg
+
+
+def _extend_to_today(quotes: list[dict[str, Any]], live_price: float | None) -> list[dict[str, Any]]:
+    """Append today's live price to a snapshot series so the chart and stats end today."""
+    if not quotes or not live_price or live_price <= 0:
+        return quotes
+    last_ts = str(quotes[-1].get("timestamp") or "")
+    today = datetime.now(UTC)
+    if last_ts[:10] == today.strftime("%Y-%m-%d"):
+        return quotes
+    point = {"timestamp": today.isoformat(), "quote": {"USD": {"price": live_price}}}
+    return [*quotes, point]
 
 
 def _is_preview_asset(asset_id: int) -> bool:

@@ -144,8 +144,10 @@ async def radar(limit: int = Query(default=10, ge=3, le=20)) -> dict[str, Any]:
     )
 
     return {
-        "mode": listings_res.get("mode", "preview"),
+        "mode": "live" if listings_res.get("mode") == "snapshot" else listings_res.get("mode", "preview"),
         "warning": listings_res.get("warning"),
+        "data_as_of": listings_res.get("snapshot_at")
+        or next((a["history"]["as_of"] for a in analyzed if a["history"].get("as_of")), None),
         "fear_greed": {
             "value": int(fg_data.get("value") or 50),
             "classification": fg_data.get("value_classification") or "Neutral",
@@ -355,7 +357,9 @@ async def _buy_markets(
                 "market_url": p["url"],
             }
         )
-    return markets, ("dex_api" if markets else "none")
+    if not markets:
+        return markets, "none"
+    return markets, ("dex_snapshot" if dex.get("snapshot_at") else "dex_api")
 
 
 def _exchange_logo(exchange_id: Any) -> str:
@@ -393,6 +397,7 @@ def _with_history_meta(analyzed: dict[str, Any], hist: dict[str, Any]) -> dict[s
         "days": hist.get("days"),
         "points": len(hist.get("quotes") or []),
         "warning": hist.get("warning"),
+        "as_of": hist.get("snapshot_at"),
     }
     return analyzed
 
