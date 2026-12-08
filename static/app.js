@@ -635,7 +635,7 @@ function setupAlerts() {
 
 function browserNotify(title, body) {
   if ("Notification" in window && Notification.permission === "granted") {
-    new Notification(title, { body, icon: "/static/assets/icon-192.png?v=6" });
+    new Notification(title, { body, icon: "/static/assets/icon-192.png?v=7" });
   }
 }
 

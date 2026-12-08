@@ -1,5 +1,6 @@
 /* Vela — one memorable thing: the candle. Everything else stays quiet. */
 :root {
+  color-scheme: only light;
   --bg: #F4F6F8;
   --surface: #FFFFFF;
   --ink: #17202B;
