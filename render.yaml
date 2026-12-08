@@ -1,0 +1,20 @@
+# Render Blueprint: New > Blueprint > pick this repo. Set CMC_PRO_API_KEY in the dashboard (never in git).
+services:
+  - type: web
+    name: vela
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: CMC_PRO_API_KEY
+        sync: false
+      - key: NTFY_TOPIC
+        sync: false
+      - key: ALERT_INTERVAL_MINUTES
+        value: "30"
+      - key: ALERT_COOLDOWN_HOURS
+        value: "6"
