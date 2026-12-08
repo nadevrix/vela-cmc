@@ -57,17 +57,43 @@ function toast(msg) {
   toast.t = setTimeout(() => el.classList.remove("show"), 2600);
 }
 
+const OFFLINE = "No pudimos conectar con el servidor.";
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/* GETs retry on network errors and 5xx (the server may be waking up or redeploying). */
 async function api(url, options) {
-  const res = await fetch(url, options);
-  if (!res.ok) {
-    let msg = `Error ${res.status}`;
+  const retries = options?.method && options.method !== "GET" ? 0 : 3;
+  for (let attempt = 0; ; attempt++) {
+    let res;
     try {
-      const body = await res.json();
-      if (body.detail) msg = body.detail;
-    } catch {}
-    throw new Error(msg);
+      res = await fetch(url, options);
+    } catch {
+      if (attempt < retries) {
+        await sleep(1500 * (attempt + 1));
+        continue;
+      }
+      throw new Error(OFFLINE);
+    }
+    if (res.status >= 500 && attempt < retries) {
+      await sleep(1500 * (attempt + 1));
+      continue;
+    }
+    if (!res.ok) {
+      let msg = res.status >= 500 ? OFFLINE : `Error ${res.status}`;
+      try {
+        const body = await res.json();
+        if (body.detail) msg = body.detail;
+      } catch {}
+      throw new Error(msg);
+    }
+    return res.json();
   }
-  return res.json();
+}
+
+/* A calm error state with a way out, instead of a raw message. */
+function showError(el, err, retry, tag = "li") {
+  el.innerHTML = `<${tag} class="empty error-state">${esc(err.message)} <button type="button" class="link-btn" data-retry>Reintentar</button></${tag}>`;
+  el.querySelector("[data-retry]").addEventListener("click", retry);
 }
 const post = (url, body) =>
   api(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -107,6 +133,7 @@ function setupNav() {
     $("btnTech").setAttribute("aria-pressed", String(mode === "technical"));
     renderRows();
     if (state.detail) renderDetail();
+    toast(mode === "simple" ? "Modo fácil: palabras y dibujos" : "Modo técnico: los indicadores en números");
   };
   $("btnSimple").addEventListener("click", () => setMode("simple"));
   $("btnTech").addEventListener("click", () => setMode("technical"));
@@ -151,7 +178,10 @@ async function loadRadar() {
     renderRows();
     autoOpenFirst();
   } catch (err) {
-    $("rows").innerHTML = `<li class="empty">Sin conexión con el servidor. ${esc(err.message)}</li>`;
+    showError($("rows"), err, () => {
+      $("rows").innerHTML = `<li class="row ghost"></li><li class="row ghost"></li><li class="row ghost"></li>`;
+      loadRadar();
+    });
   }
 }
 
@@ -290,7 +320,7 @@ async function runSearch(q) {
       .join("");
     bindRows(list);
   } catch (err) {
-    list.innerHTML = `<li class="empty">${esc(err.message)}</li>`;
+    showError(list, err, () => runSearch(q));
   }
 }
 
@@ -342,7 +372,7 @@ async function openDetail(query) {
     markSelected();
     renderDetail();
   } catch (err) {
-    $("dBody").innerHTML = `<p class="empty">${esc(err.message)}</p>`;
+    showError($("dBody"), err, () => openDetail(query), "p");
   }
 }
 
@@ -617,6 +647,7 @@ function stepAI(a) {
 
 async function loadAI() {
   const el = $("aiBody");
+  if (el.querySelector(".error-state")) el.innerHTML = `<div class="row ghost tall"></div>`;
   try {
     const d = await api("/api/ai");
     el.innerHTML = renderAI(d);
@@ -633,7 +664,7 @@ async function loadAI() {
     });
     bindRows(el);
   } catch (err) {
-    el.innerHTML = `<p class="empty">${esc(err.message)}</p>`;
+    showError(el, err, loadAI, "p");
   }
 }
 
@@ -866,7 +897,7 @@ function setupAlerts() {
 
 function browserNotify(title, body) {
   if ("Notification" in window && Notification.permission === "granted") {
-    new Notification(title, { body, icon: "/static/assets/icon-192.png?v=9" });
+    new Notification(title, { body, icon: "/static/assets/icon-192.png?v=12" });
   }
 }
 
@@ -911,33 +942,62 @@ function renderHistory(items) {
 /* ---------- API evidence ---------- */
 async function loadCalls() {
   const el = $("calls");
+  if (!el.children.length || el.querySelector(".error-state")) {
+    el.innerHTML = `<li class="row ghost"></li><li class="row ghost"></li><li class="row ghost"></li>`;
+  }
   try {
-    const data = await api("/api/inspector");
+    let data = await api("/api/inspector");
+    if (!(data.calls || []).length) {
+      // Fresh server: load the market once so there are real calls to show.
+      await api("/api/radar?limit=12");
+      data = await api("/api/inspector");
+    }
     const calls = data.calls || [];
-    const live = calls.filter((c) => c.mode === "live" && !c.from_cache).length;
-    const credits = calls.reduce((s, c) => s + (Number(c.credit_count) || 0), 0);
-    const endpoints = new Set(calls.map((c) => c.endpoint)).size;
+    const isPlanGap = (c) => c.mode === "error" && /plan/i.test(JSON.stringify(c.sample_snippet || ""));
+
+    // One card per endpoint: how it was answered, and its latest real response.
+    const groups = new Map();
+    for (const c of calls) {
+      const g = groups.get(c.endpoint) || { endpoint: c.endpoint, live: 0, cache: 0, plan: 0, error: 0, credits: 0, last: null };
+      if (isPlanGap(c)) g.plan++;
+      else if (c.mode === "error") g.error++;
+      else if (c.from_cache) g.cache++;
+      else g.live++;
+      g.credits += Number(c.credit_count) || 0;
+      if (!g.last || (c.mode !== "error" && (g.last.mode === "error" || c.timestamp > g.last.timestamp))) g.last = c;
+      groups.set(c.endpoint, g);
+    }
+    const cards = [...groups.values()].sort((a, b) => b.live + b.cache - (a.live + a.cache));
+
+    const credits = calls.reduce((sum, c) => sum + (Number(c.credit_count) || 0), 0);
     $("apiStats").innerHTML = `
-      <div><strong>${live}</strong><small>a CMC</small></div>
-      <div><strong>${endpoints}</strong><small>endpoints</small></div>
+      <div><strong>${groups.size}</strong><small>endpoints</small></div>
+      <div><strong>${calls.length}</strong><small>llamadas</small></div>
       <div><strong>${credits}</strong><small>créditos gastados</small></div>`;
-    el.innerHTML = calls
-      .map((c) => {
-        const planGap = c.mode === "error" && /plan/i.test(JSON.stringify(c.sample_snippet || ""));
-        const tag = planGap ? "plan" : c.mode === "error" ? "error" : c.mode === "live" ? "live" : "";
-        const label = planGap ? "fuera del plan" : c.mode === "error" ? "error" : c.from_cache ? "caché" : c.mode === "live" ? "en vivo" : c.mode;
+
+    el.innerHTML = cards
+      .map((g) => {
+        const tags = [
+          g.live ? `<span class="tag live">${g.live} en vivo</span>` : "",
+          g.cache ? `<span class="tag">${g.cache} caché</span>` : "",
+          g.plan ? `<span class="tag plan">${g.plan} fuera del plan</span>` : "",
+          g.error ? `<span class="tag error">${g.error} error</span>` : "",
+        ].join("");
+        const when = g.last?.timestamp ? stamp(g.last.timestamp) : "";
         return `
           <li>
-            <div class="c-top"><code>GET ${esc(c.endpoint)}</code><span class="tag ${tag}">${esc(label)}</span></div>
-            <details><summary class="c-meta">${esc(c.credit_count)} créditos · ver respuesta</summary>
-              <div class="c-meta">${esc(JSON.stringify(c.params))}</div>
-              <pre>${esc(JSON.stringify(c.sample_snippet, null, 2))}</pre>
+            <div class="c-top"><code>GET ${esc(g.endpoint)}</code></div>
+            <div class="c-tags">${tags}</div>
+            <details><summary class="c-meta">Última respuesta${when ? ` · ${esc(when)}` : ""}</summary>
+              <div class="c-meta">${esc(JSON.stringify(g.last?.params || {}))}</div>
+              <pre>${esc(JSON.stringify(g.last?.sample_snippet, null, 2))}</pre>
             </details>
           </li>`;
       })
       .join("") || `<li>Abre una cripto y vuelve aquí.</li>`;
   } catch (err) {
-    el.innerHTML = `<li>${esc(err.message)}</li>`;
+    $("apiStats").innerHTML = "";
+    showError(el, err, loadCalls);
   }
 }
 

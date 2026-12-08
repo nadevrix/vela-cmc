@@ -43,7 +43,7 @@ class CMCClient:
 
     def __init__(self) -> None:
         self.cache = SimpleDiskCache()
-        self.call_log: deque[dict[str, Any]] = deque(maxlen=40)
+        self.call_log: deque[dict[str, Any]] = deque(maxlen=200)
         self.unsupported_endpoints: set[str] = set()
 
     def _record_call(
