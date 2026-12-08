@@ -1,0 +1,32 @@
+[project]
+name = "vela-cmc"
+version = "1.0.0"
+description = "Vela: is this crypto cheap or expensive vs. its own history? Plain-language signals on the CoinMarketCap API."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "httpx>=0.27.2",
+    "pandas>=2.2.3",
+    "numpy>=2.1.0",
+    "pydantic-settings>=2.6.0",
+]
+
+[project.optional-dependencies]
+dev = ["ruff>=0.8"]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests set environment variables before importing the app on purpose.
+"tests/*" = ["E402"]
