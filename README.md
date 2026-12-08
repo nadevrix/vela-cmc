@@ -6,7 +6,7 @@
 
 **Is this crypto cheap or expensive — compared with its own history?**
 
-A mobile-first app that turns CoinMarketCap data into one picture per coin, shows what happened the other times it looked like this, lets you test the signal with play money, and tells you where it trades on-chain.
+A mobile-first app that turns CoinMarketCap data into one picture per coin, shows what happened the other times it looked like this, asks a model that retrains every week on a year of real prices, and tells you where it trades on-chain.
 
 [![Live demo](https://img.shields.io/badge/live%20demo-vela--3eo9.onrender.com-17202B?style=flat-square)](https://vela-3eo9.onrender.com)
 [![CI](https://github.com/nadevrix/vela-cmc/actions/workflows/ci.yml/badge.svg)](https://github.com/nadevrix/vela-cmc/actions/workflows/ci.yml)
@@ -21,6 +21,10 @@ Built for **[Build with CMC: API Hackathon — Round 2](https://dorahacks.io/hac
 </div>
 
 <p align="center">
+  <img src="docs/screenshots/00-desktop.png" width="820" alt="Vela on desktop: coin list with candles and the detail panel" />
+</p>
+
+<p align="center">
   <img src="docs/screenshots/01-home.png" width="200" alt="Home: market mood and one candle per coin" />
   <img src="docs/screenshots/02-verdict.png" width="200" alt="Is it cheap? Verdict, 90-day range and price chart" />
   <img src="docs/screenshots/04-history.png" width="200" alt="What happened before: one dot per similar past moment" />
@@ -33,17 +37,20 @@ Built for **[Build with CMC: API Hackathon — Round 2](https://dorahacks.io/hac
 
 Most people look at a price and ask one question: *is now a good moment?* Charts and indicators answer it in a language most people don't speak.
 
-Vela answers it with a **candle**. Each coin is drawn as one: the height of the wax is where today's price sits inside its own 90-day range. **Short candle = cheap, tall candle = expensive.** Tap it, and Vela walks you through four questions:
+Vela answers it with a **candle**. Each coin is drawn as one: the height of the wax is where today's price sits inside its own 90-day range. **Short candle = cheap, tall candle = expensive.** Tap it, and Vela walks you through five questions:
 
 | | Question | What you see | Built from |
 |---|---|---|---|
 | 1 | **Is it cheap?** | A one-word verdict, distance from the monthly average, 90-day range bar, touch-to-read chart | `quotes/historical` + `listings/latest` |
 | 2 | **What happened before?** | "7 of 10 went up" — one dot per similar moment in the last 6 months, filled if the price was higher two weeks later | pandas/NumPy backtest on 180 days |
-| 3 | **Try it with play money** | Slide an amount; compare *following the candle* vs. *buy and wait*, with fees, on real prices | Paper-trading simulator |
-| 4 | **Where does it trade?** | Real on-chain pairs with exchange and network logos, price vs. CMC, link to CMC DexScan | `/v4/dex/spot-pairs/latest` + `/v2/cryptocurrency/info` |
+| 3 | **What does the AI say?** | Buy / Wait / Avoid, a probability ring and the three reasons behind it | Model trained on 12 months of `quotes/historical` |
+| 4 | **Try it with play money** | Slide an amount; compare *following the candle* vs. *buy and wait*, with fees, on real prices | Paper-trading simulator |
+| 5 | **Where does it trade?** | Real on-chain pairs with exchange and network logos, price vs. CMC, link to CMC DexScan | `/v4/dex/spot-pairs/latest` + `/v2/cryptocurrency/info` |
 
 Plus:
 
+- **Piloto IA (AI autopilot).** A virtual $1,000 portfolio that the model manages on its own, week by week, on weeks it had never seen. Details [below](#vela-ai-a-model-that-retrains-every-week).
+- **Desktop and phone.** Side-by-side list and detail on a laptop, a full-screen app on a phone.
 - **Easy / Technical toggle.** The same data as words and dots, or as Z-score, RSI, percentile, Bollinger position, volatility and sample size.
 - **Phone alerts.** A background monitor checks the market and pushes alerts through [ntfy](https://ntfy.sh), Telegram or the browser, with a cooldown so the same alert doesn't repeat.
 - **API view.** Every CoinMarketCap call the app made, its parameters, credits spent and the raw JSON, for anyone who wants to check the numbers.
@@ -55,11 +62,38 @@ Plus:
   <img src="docs/screenshots/07-api.png" width="200" alt="API view: every CoinMarketCap call with credits and JSON" />
 </p>
 
+## Vela AI: a model that retrains every week
+
+<p align="center">
+  <img src="docs/screenshots/10-ai-desktop.png" width="820" alt="Piloto IA: virtual portfolio vs. buy and hold, today's ranking and the model's report card" />
+</p>
+
+**What it learns.** The probability that a coin is higher 14 days from now. It uses 12 inputs, each computed only from prices up to that day: 30- and 90-day z-scores, RSI, 90-day percentile, 1/7/30-day returns, volatility, drawdown, volume vs. its average, and Bitcoin's 7- and 30-day moves as the market factor.
+
+**Data.** 12 months of daily prices for 25 coins from `/v3/cryptocurrency/quotes/historical`, the maximum the Startup plan allows. That is about 6,000 labelled examples.
+
+**Model.** L2-regularised logistic regression, written in NumPy. It was chosen because it is explainable: every prediction breaks down into per-input contributions, which is where the app's "3 reasons" come from.
+
+**Validation, without peeking.** Walk-forward: the model is refit every 7 days using only rows whose 14-day outcome was already known. A test proves that changing future prices never changes past inputs. The last ~30 % of the year, Sep 7 to Dec 8 2026, is never used for training before it is predicted.
+
+**Results on those unseen weeks** (shown in the app as the AI's *report card*):
+
+| | Result |
+|---|---|
+| Piloto IA, $1,000 virtual, ≤ 5 coins, weekly, 0.3 % fees | **$845** (−15.5 %) |
+| Buy and hold the same 25 coins | **$692** (−30.8 %) |
+| Direction accuracy | 49 % (always saying "down" scored 73 % in this falling market) |
+| AUC | 0.36 → shown to users as **low confidence** |
+
+**What that means.** The model does *not* pick winners better than chance in this market, and the app says so. Its value came from somewhere else. As each weekly refit absorbed the September–October losses, its probabilities fell below the buy threshold, and **from Oct 26 it held cash**, sitting out November's drop. That is "learning from the market" you can see in the chart, with an honest limit next to it.
+
+**What we tried and did not keep.** A cross-sectional variant (predict which coin beats the median) scored AUC 0.44, no better. We stopped there rather than tuning on the test period, which would have produced a nicer number that meant nothing.
+
 ## Honest by design
 
 A tool that hints at buying has to be careful about what it claims. These rules are enforced in code:
 
-- **No fake data in live mode.** If a CMC endpoint fails or isn't in the plan, the UI says so. Demo data is only ever used when no API key is configured.
+- **No fake data in live mode.** If CMC refuses a call (for example after the hackathon key drops back to the Basic plan), Vela uses a **dated snapshot of real CMC responses** (`snapshot/`, taken with `scripts/take_snapshot.py`) and labels it with its date. Demo data is only used when no API key is configured at all.
 - **A discount is not automatically an opportunity.** If a coin is cheap but similar past moments mostly kept falling (< 45 % rebound with ≥ 4 cases), it is labelled *Falling*, not *Cheap*, and ranked below real opportunities.
 - **Small samples are flagged.** Every probability shows how many past cases it is based on.
 - **Stablecoins are excluded.** A "rally" in USDT is noise, not a signal.
@@ -74,7 +108,7 @@ The simulator exists to answer that question with data. Automating trades with s
 | Endpoint | Used for | Startup plan |
 |---|---|:---:|
 | `GET /v1/cryptocurrency/listings/latest` | Prices, rank, % change, tags (to drop stablecoins) | ✅ |
-| `GET /v3/cryptocurrency/quotes/historical` | 180 days of daily prices → statistics and simulator | ✅ |
+| `GET /v3/cryptocurrency/quotes/historical` | 180 days → statistics and simulator; 12 months → training Vela AI | ✅ |
 | `GET /v4/dex/spot-pairs/latest` | Where it trades: on-chain pairs, liquidity, volume | ✅ |
 | `GET /v2/cryptocurrency/info` | Logo, links and **contract addresses per chain** | ✅ |
 | `GET /v3/fear-and-greed/latest` | Market mood gauge | ✅ |
@@ -86,7 +120,7 @@ The simulator exists to answer that question with data. Automating trades with s
 
 ### What the API made possible
 
-- **180 days of daily history for 2 credits.** That turns a generic indicator into a per-coin backtest: *what happened the other times it was this cheap?*
+- **180 days of daily history for 2 credits.** That turns a generic indicator into a per-coin backtest: *what happened the other times it was this cheap?* A full year for 25 coins (≈100 credits) was enough to train and honestly evaluate a model.
 - **DEX API + contract addresses from `info`.** Together they answer "where can I buy it?" with real on-chain liquidity, even without access to `market-pairs`.
 - **`status.credit_count` on every response** made the credit-aware cache and the API view straightforward to build.
 
@@ -164,7 +198,7 @@ python -m unittest -v        # offline: forces demo mode, never spends CMC credi
 ruff check app tests && ruff format --check app tests
 ```
 
-The tests cover the API routes, both statistical layers, the simulator, the fallback paths (unknown coins never inherit another coin's markets or history), CMC response-shape parsing and alert cooldowns. CI runs lint and tests on every push.
+The 21 tests cover the API routes, both statistical layers, the AI (inputs never look ahead, the model learns a known signal, the report card is out of sample), the simulator, the snapshot fallback (and that it holds no secrets), CMC response-shape parsing and alert cooldowns. CI runs lint and tests on every push.
 
 ## Deploy
 
@@ -179,14 +213,18 @@ On the free plan the service sleeps after 15 idle minutes. The first request the
 ```
 app/
   main.py           FastAPI routes, alert monitor, "where to buy" router
+  ai_model.py       Vela AI: features, logistic regression, walk-forward evaluation, autopilot
   cmc_client.py     CMC client: TTL cache, plan-aware fallbacks, call log, DEX lookups
+  snapshot.py       Dated snapshot of real CMC data used when the plan refuses a call
   stats_engine.py   Indicators, regime, backtest, plain-language copy, simulator
   notifier.py       Alert rules, cooldown, ntfy / Telegram delivery
   cache.py          Memory + disk JSON cache
   config.py         Settings from environment / .env
   preview_data.py   Demo dataset (used only without an API key)
+scripts/            take_snapshot.py, build_training_set.py (run while the key has Startup access)
+snapshot/           cmc_snapshot.json (fallback data), training_history.json (12 months for the model)
 static/             PWA: index.html, app.js, styles.css, service worker, icons
-tests/              API, statistics, simulator and fallback tests
+tests/              API, statistics, AI (no look-ahead), simulator and fallback tests
 docs/               API evidence and screenshots
 ```
 
@@ -199,9 +237,10 @@ docs/               API evidence and screenshots
 ## Roadmap
 
 - [ ] Accounts with per-user watchlists and alert rules
-- [ ] Longer history and walk-forward validation of the signal
+- [ ] Longer history (Professional plan) and more inputs (funding, on-chain flows) for Vela AI
 - [ ] Stop-loss and position sizing in the simulator
-- [ ] Non-custodial auto-trading (user's own exchange key, trade-only), **only if** the simulator shows an out-of-sample edge
+- [ ] Live, persistent Piloto IA portfolio per user
+- [ ] Non-custodial auto-trading (user's own exchange key, trade-only), **only if** Vela AI shows an out-of-sample edge
 - [ ] Native Android wrapper (Trusted Web Activity)
 
 ## License
