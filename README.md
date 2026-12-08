@@ -200,6 +200,8 @@ ruff check app tests && ruff format --check app tests
 
 The 21 tests cover the API routes, both statistical layers, the AI (inputs never look ahead, the model learns a known signal, the report card is out of sample), the simulator, the snapshot fallback (and that it holds no secrets), CMC response-shape parsing and alert cooldowns. CI runs lint and tests on every push.
 
+**Lighthouse** (mobile and desktop): 100 in Accessibility, Best Practices and SEO, with no layout shift. Rows are real buttons, the text meets WCAG AA contrast, and the app respects `prefers-reduced-motion`.
+
 ## Deploy
 
 The repo ships a [`render.yaml`](render.yaml) Blueprint: **New → Blueprint** on [Render](https://render.com), pick the repo and set `CMC_PRO_API_KEY` in the dashboard. Every push to `main` redeploys.
