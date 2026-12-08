@@ -83,19 +83,24 @@ class TestPushRequest(BaseModel):
     symbol: str = "ETH"
 
 
+# Entry points must always be revalidated so a new deploy is picked up at once;
+# CSS/JS are referenced with a ?v= version and can be cached normally.
+NO_CACHE = {"Cache-Control": "no-cache"}
+
+
 @app.get("/", include_in_schema=False)
 async def serve_index() -> FileResponse:
-    return FileResponse(STATIC_DIR / "index.html")
+    return FileResponse(STATIC_DIR / "index.html", headers=NO_CACHE)
 
 
 @app.get("/manifest.json", include_in_schema=False)
 async def serve_manifest() -> FileResponse:
-    return FileResponse(STATIC_DIR / "manifest.json", media_type="application/manifest+json")
+    return FileResponse(STATIC_DIR / "manifest.json", media_type="application/manifest+json", headers=NO_CACHE)
 
 
 @app.get("/sw.js", include_in_schema=False)
 async def serve_sw() -> FileResponse:
-    return FileResponse(STATIC_DIR / "sw.js", media_type="application/javascript")
+    return FileResponse(STATIC_DIR / "sw.js", media_type="application/javascript", headers=NO_CACHE)
 
 
 @app.get("/api/health")
