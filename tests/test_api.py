@@ -16,9 +16,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
+import numpy as np
+import pandas as pd
 from fastapi.testclient import TestClient
 
-from app import notifier, snapshot
+from app import ai_model, notifier, snapshot
 from app.cmc_client import CMCClient, _extend_to_today, _extract_quotes, _rescale_quotes
 from app.main import app
 from app.preview_data import get_preview_historical
@@ -214,3 +216,52 @@ class FallbackAndParsingTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AIModelTests(unittest.TestCase):
+    def test_features_never_look_ahead(self) -> None:
+        idx = pd.date_range("2026-01-01", periods=140, freq="D")
+        rng = np.random.default_rng(7)
+        prices = pd.Series(100 * np.exp(np.cumsum(rng.normal(0, 0.03, len(idx)))), index=idx)
+        volumes = pd.Series(rng.uniform(1e6, 2e6, len(idx)), index=idx)
+        before = ai_model.build_features(prices, volumes, prices)
+        changed = prices.copy()
+        changed.iloc[120:] *= 3  # rewrite the "future"
+        after = ai_model.build_features(changed, volumes, changed)
+        pd.testing.assert_frame_equal(before.iloc[:120], after.iloc[:120])
+
+    def test_logistic_regression_learns_a_clear_signal(self) -> None:
+        rng = np.random.default_rng(1)
+        x = rng.normal(size=(600, 3))
+        y = (x[:, 0] - 0.5 * x[:, 1] > 0).astype(float)
+        model = ai_model.fit_logistic(x, y)
+        self.assertGreater(((model.proba(x) >= 0.5) == (y == 1)).mean(), 0.9)
+
+    def test_model_card_is_out_of_sample_and_honest(self) -> None:
+        card = ai_model.model_card()
+        if card is None:
+            self.skipTest("no training data")
+        ev = card["evaluation"]
+        self.assertLess(ev["data_from"], ev["test_from"])
+        self.assertTrue(0 <= ev["accuracy"] <= 1 and 0 <= ev["auc"] <= 1)
+        ap = card["autopilot"]
+        self.assertEqual(len(ap["equity"]), len(ap["dates"]))
+        self.assertEqual(ap["start"], ap["dates"][0])
+
+    def test_prediction_has_probability_action_and_reasons(self) -> None:
+        if ai_model.trained() is None:
+            self.skipTest("no training data")
+        quotes = snapshot.history(1027) or get_preview_historical(1027, days=180)
+        btc = snapshot.history(1) or get_preview_historical(1, days=180)
+        pred = ai_model.predict(quotes, btc)
+        self.assertIsNotNone(pred)
+        self.assertTrue(0 <= pred["probability"] <= 1)
+        self.assertIn(pred["action"], ("buy", "wait", "avoid"))
+        self.assertEqual(len(pred["reasons"]), 3)
+
+    def test_ai_endpoint(self) -> None:
+        if ai_model.trained() is None:
+            self.skipTest("no training data")
+        body = TestClient(app).get("/api/ai").json()
+        self.assertIn(body["confidence"], ("high", "medium", "low"))
+        self.assertTrue(body["today"])

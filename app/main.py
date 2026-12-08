@@ -13,6 +13,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from app import ai_model, snapshot
 from app.cmc_client import CMCClient
 from app.config import STATIC_DIR, get_settings
 from app.notifier import (
@@ -44,6 +45,7 @@ async def _alert_monitor_loop(interval_minutes: int) -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    await asyncio.to_thread(ai_model.trained)
     interval = get_settings().alert_interval_minutes
     monitor_state["interval_minutes"] = interval
     task = asyncio.create_task(_alert_monitor_loop(interval)) if interval > 0 else None
@@ -126,9 +128,14 @@ async def radar(limit: int = Query(default=10, ge=3, le=20)) -> dict[str, Any]:
     hist_results = await asyncio.gather(
         *[cmc.get_historical_quotes(item["id"], days=180, live_price=_live_price(item)) for item in listings]
     )
+    btc_quotes = await _btc_quotes(listings, hist_results)
 
     analyzed = [
-        _with_history_meta(analyze_asset(item, hist.get("quotes") or [], fear_greed=fg_data), hist)
+        _with_ai(
+            _with_history_meta(analyze_asset(item, hist.get("quotes") or [], fear_greed=fg_data), hist),
+            hist.get("quotes") or [],
+            btc_quotes,
+        )
         for item, hist in zip(listings, hist_results, strict=True)
     ]
 
@@ -176,9 +183,13 @@ async def asset_detail(query: str) -> dict[str, Any]:
         cmc.get_fear_and_greed(),
     )
 
-    analyzed = _with_history_meta(
-        analyze_asset(listing_item, hist_res.get("quotes") or [], fear_greed=fg_res.get("data")),
-        hist_res,
+    analyzed = _with_ai(
+        _with_history_meta(
+            analyze_asset(listing_item, hist_res.get("quotes") or [], fear_greed=fg_res.get("data")),
+            hist_res,
+        ),
+        hist_res.get("quotes") or [],
+        await _btc_quotes([listing_item], [hist_res]),
     )
 
     info_data = info_res.get("data") or {}
@@ -191,6 +202,7 @@ async def asset_detail(query: str) -> dict[str, Any]:
         "simulation": simulate_signal_strategy(hist_res.get("quotes") or [], analyzed["price"]),
         "markets_warning": pairs_res.get("warning") if not markets else None,
         "markets_source": markets_source,
+        "markets_as_of": snapshot.taken_at() if markets_source == "dex_snapshot" else None,
         "cmc_markets_url": f"https://coinmarketcap.com/currencies/{analyzed.get('slug') or asset_id}/#Markets",
         "info": {
             "logo": info_data.get("logo") or f"https://s2.coinmarketcap.com/static/img/coins/64x64/{asset_id}.png",
@@ -209,6 +221,31 @@ async def asset_detail(query: str) -> dict[str, Any]:
             "/v3/fear-and-greed/latest",
         ],
     }
+
+
+@app.get("/api/ai")
+async def ai_overview() -> dict[str, Any]:
+    """Vela AI: walk-forward report card, autopilot track record and today's ranking."""
+    card = ai_model.model_card()
+    if card is None:
+        raise HTTPException(status_code=503, detail="El modelo no está disponible")
+    radar_data = await radar(limit=12)
+    today = sorted(
+        (
+            {
+                "id": a["id"],
+                "symbol": a["symbol"],
+                "name": a["name"],
+                "price": a["price"],
+                "percent_change_24h": a["percent_change_24h"],
+                **a["ai"],
+            }
+            for a in radar_data["assets"]
+            if a.get("ai")
+        ),
+        key=lambda x: -x["probability"],
+    )
+    return {**card, "confidence": _ai_confidence(card["evaluation"]), "today": today}
 
 
 @app.get("/api/search")
@@ -379,6 +416,30 @@ def _pretty_dex(slug: str) -> str:
         "orca": "Orca",
     }
     return names.get(slug, slug.replace("-", " ").title())
+
+
+async def _btc_quotes(items: list[dict[str, Any]], hists: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Bitcoin's daily history (the market factor), reusing a fetched copy when possible."""
+    for item, hist in zip(items, hists, strict=True):
+        if int(item.get("id") or 0) == 1:
+            return hist.get("quotes") or []
+    btc = await cmc.get_historical_quotes(1, days=180)
+    return btc.get("quotes") or []
+
+
+def _with_ai(analyzed: dict[str, Any], quotes: list[dict[str, Any]], btc: list[dict[str, Any]]) -> dict[str, Any]:
+    analyzed["ai"] = ai_model.predict(quotes, btc)
+    return analyzed
+
+
+def _ai_confidence(ev: dict[str, Any]) -> str:
+    """How much to trust the model, from how it did on weeks it had not seen."""
+    beats_naive = ev["accuracy"] > ev["naive_accuracy"]
+    if ev["auc"] >= 0.6 and beats_naive:
+        return "high"
+    if ev["auc"] >= 0.55:
+        return "medium"
+    return "low"
 
 
 def _is_stablecoin(item: dict[str, Any]) -> bool:
