@@ -13,20 +13,21 @@
   <meta name="description" content="¿Está barata o cara? Criptos frente a su propia historia, con datos de CoinMarketCap." />
   <title>Vela</title>
   <link rel="manifest" href="/manifest.json" />
-  <link rel="icon" type="image/png" href="/static/assets/favicon.png?v=7" />
-  <link rel="apple-touch-icon" href="/static/assets/icon-192.png?v=7" />
+  <link rel="icon" type="image/png" href="/static/assets/favicon.png?v=9" />
+  <link rel="apple-touch-icon" href="/static/assets/icon-192.png?v=9" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=7" />
+  <link rel="stylesheet" href="/static/styles.css?v=9" />
 </head>
 <body>
   <div class="app">
     <header class="top">
       <div class="brand">
-        <img src="/static/assets/logo.svg?v=7" alt="" width="34" height="34" />
+        <img src="/static/assets/logo.svg?v=9" alt="" width="34" height="34" />
         <span class="brand-name">Vela</span>
         <span class="live" id="liveDot" title="Conectando…"></span>
+        <span class="tagline">¿Barata o cara frente a su historia?</span>
       </div>
       <div class="toggle" role="group" aria-label="Nivel de detalle">
         <button type="button" id="btnSimple" aria-pressed="true">Fácil</button>
@@ -51,6 +52,7 @@
           </div>
           <div class="tally" id="tally" aria-label="Resumen"></div>
         </div>
+        <p class="asof" id="asof"></p>
 
         <aside class="explain hidden" id="explain">
           <div class="explain-candles" aria-hidden="true">
@@ -75,6 +77,19 @@
         </ol>
 
         <p class="fineprint">Datos de CoinMarketCap. No es asesoría financiera.</p>
+
+        <aside class="on-phone">
+          <span class="ph" aria-hidden="true"><img src="/static/assets/logo.svg?v=9" alt="" /></span>
+          <div>
+            <b>Llévala en tu teléfono</b>
+            <span>Abre vela-3eo9.onrender.com y toca “Agregar a pantalla de inicio”.</span>
+          </div>
+        </aside>
+      </section>
+
+      <!-- Piloto IA -->
+      <section class="view" id="view-ai" aria-label="Piloto IA">
+        <div id="aiBody"><div class="row ghost tall"></div><div class="row ghost tall"></div></div>
       </section>
 
       <!-- Buscar -->
@@ -99,7 +114,7 @@
         <div class="phone" aria-hidden="true">
           <div class="phone-notch"></div>
           <div class="push">
-            <img src="/static/assets/icon-192.png?v=7" alt="" />
+            <img src="/static/assets/icon-192.png?v=9" alt="" />
             <div>
               <b>Vela</b>
               <span id="pushPreview">Zcash está barata. Subió 7 de cada 10 veces.</span>
@@ -131,7 +146,7 @@
             </label>
           </div>
           <div class="actions">
-            <button type="button" class="btn" id="btnTestPush">Probar aviso</button>
+            <button type="button" class="btn" id="btnTestPush">Enviar aviso</button>
             <button type="button" class="btn quiet" id="btnSaveRules">Guardar</button>
           </div>
           <button type="button" class="btn quiet wide" id="btnEvaluate">Revisar mercado ahora</button>
@@ -155,6 +170,10 @@
       <button type="button" data-view="home" aria-current="page">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c2 2.4 3 4 3 5.5a3 3 0 0 1-6 0C9 7 10 5.4 12 3Z"/><rect x="8.5" y="12" width="7" height="9" rx="1.6"/></svg>
         <span>Velas</span>
+      </button>
+      <button type="button" data-view="ai">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg>
+        <span>Piloto IA</span>
       </button>
       <button type="button" data-view="search">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>
@@ -195,6 +214,6 @@
   </div>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <script src="/static/app.js?v=7"></script>
+  <script src="/static/app.js?v=9"></script>
 </body>
 </html>

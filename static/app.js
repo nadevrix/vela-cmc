@@ -1,5 +1,6 @@
 /* Vela — frontend. Plain JS, no build step. Visual first: words only where a picture can't say it. */
-const state = { mode: "simple", filter: "all", radar: null, detail: null, amount: 100 };
+const state = { mode: "simple", filter: "all", radar: null, detail: null, amount: 100, selected: null };
+const wide = window.matchMedia("(min-width: 1000px)");
 
 const $ = (id) => document.getElementById(id);
 const COIN = (id) => `https://s2.coinmarketcap.com/static/img/coins/64x64/${encodeURIComponent(id)}.png`;
@@ -34,7 +35,7 @@ function money(val) {
   if (n === 0) return "$0";
   const a = Math.abs(n);
   const digits = a < 0.0001 ? 8 : a < 0.01 ? 6 : a < 1 ? 4 : a >= 1000 ? 0 : 2;
-  return "$" + n.toLocaleString("es", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  return "$" + n.toLocaleString("es", { minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: "always" });
 }
 
 function pct(val, digits = 1) {
@@ -131,6 +132,9 @@ function showView(view) {
   );
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${view}`));
   window.scrollTo({ top: 0 });
+  document.body.dataset.view = view;
+  if (view === "home") autoOpenFirst();
+  if (view === "ai") loadAI();
   if (view === "alerts") loadAlerts();
   if (view === "api") loadCalls();
   if (view === "search" && !$("searchRows").innerHTML.trim()) runSearch("");
@@ -143,7 +147,9 @@ async function loadRadar() {
     state.radar = data;
     setLive(data.mode, data.warning);
     renderMood(data);
+    renderAsOf(data.data_as_of);
     renderRows();
+    autoOpenFirst();
   } catch (err) {
     $("rows").innerHTML = `<li class="empty">Sin conexión con el servidor. ${esc(err.message)}</li>`;
   }
@@ -167,6 +173,25 @@ function renderMood(data) {
   $("tally").innerHTML = t("cheap", count("discount"), "baratas") + t("normal", count("neutral"), "normales") + t("pricey", count("overheated"), "caras");
 }
 
+/* On desktop the detail panel is always visible: show the top coin until the user picks one. */
+function autoOpenFirst() {
+  const onHome = (document.body.dataset.view || "home") === "home";
+  if (wide.matches && onHome && !state.detail && !state.selected && state.radar?.assets?.length) {
+    openDetail(state.radar.assets[0].id);
+  }
+}
+
+function stamp(iso) {
+  const d = iso ? new Date(iso) : new Date();
+  return d.toLocaleString("es", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+
+function renderAsOf(asOf) {
+  $("asof").innerHTML = `<span class="live on"></span>CoinMarketCap · ${
+    asOf ? `datos del ${esc(stamp(asOf))}` : `actualizado ${esc(stamp())}`
+  }`;
+}
+
 function setLive(mode, warning) {
   const live = mode === "live";
   $("liveDot").classList.toggle("on", live);
@@ -187,6 +212,16 @@ function renderRows() {
   }
   list.innerHTML = items.map((a, i) => rowHtml(a, i * 60)).join("");
   bindRows(list);
+  markSelected();
+}
+
+function markSelected() {
+  document.querySelectorAll("[data-open]").forEach((el) => {
+    const on = String(el.dataset.open) === String(state.selected);
+    el.classList.toggle("selected", on);
+    if (on) el.setAttribute("aria-current", "true");
+    else el.removeAttribute("aria-current");
+  });
 }
 
 function rowHtml(a, delay) {
@@ -195,7 +230,7 @@ function rowHtml(a, delay) {
   const meta =
     state.mode === "simple"
       ? `<div class="r-meta"><span class="pill ${r.warn ? "warn" : r.cls}">${r.warn ? "Cayendo" : r.word}</span>${tenDots(r)}</div>`
-      : `<p class="r-tech">Z ${esc(t.z_score_30d)}&nbsp;&nbsp;RSI ${esc(t.rsi_14)}&nbsp;&nbsp;P90 ${esc(t.percentile_90d)}%&nbsp;&nbsp;N ${esc(t.sample_events)}</p>`;
+      : `<p class="r-tech">Z ${esc(t.z_score_30d)}&nbsp;&nbsp;RSI ${esc(t.rsi_14)}&nbsp;&nbsp;P90 ${esc(t.percentile_90d)}%&nbsp;&nbsp;N ${esc(t.sample_events)}${a.ai ? `&nbsp;&nbsp;IA ${Math.round(a.ai.probability * 100)}%` : ""}</p>`;
   return `
     <li class="row" tabindex="0" role="button" data-open="${esc(a.id)}" aria-label="${esc(a.name)}: ${esc(r.word)}. ${esc(r.note)}">
       ${candle(a, delay)}
@@ -276,25 +311,30 @@ function setupSheet() {
 
 function openSheet() {
   const sheet = $("sheet");
-  if (sheet.hidden) history.pushState({ sheet: true }, "", "#detalle");
+  if (!wide.matches) {
+    if (sheet.hidden) history.pushState({ sheet: true }, "", "#detalle");
+    document.body.style.overflow = "hidden";
+  }
   sheet.hidden = false;
   sheet.scrollTop = 0;
   requestAnimationFrame(() => sheet.classList.add("open"));
-  document.body.style.overflow = "hidden";
 }
 
 function closeSheet() {
   const sheet = $("sheet");
-  if (sheet.hidden) return;
+  if (sheet.hidden || wide.matches) return;
   sheet.classList.remove("open");
   document.body.style.overflow = "";
   setTimeout(() => {
     if (!sheet.classList.contains("open")) sheet.hidden = true;
   }, 400);
   state.detail = null;
+  state.selected = null;
+  markSelected();
 }
 
 async function openDetail(query) {
+  if (wide.matches && ["ai", "api"].includes(document.body.dataset.view)) showView("home");
   openSheet();
   $("dName").textContent = "";
   $("dSym").textContent = "";
@@ -304,6 +344,8 @@ async function openDetail(query) {
   $("dBody").innerHTML = `<div class="row ghost tall"></div><div class="row ghost tall"></div>`;
   try {
     state.detail = await api(`/api/asset/${encodeURIComponent(query)}`);
+    state.selected = state.detail.asset.id;
+    markSelected();
     renderDetail();
   } catch (err) {
     $("dBody").innerHTML = `<p class="empty">${esc(err.message)}</p>`;
@@ -322,7 +364,19 @@ function renderDetail() {
   $("dPrice").textContent = money(a.price);
   $("dChange").textContent = pct(a.percent_change_24h);
 
-  $("dBody").innerHTML = [stepVerdict(a), stepHistory(a), stepSimulator(d.simulation), stepMarkets(a, d), links(info)].join("");
+  $("dBody").innerHTML = [
+    stepVerdict(a),
+    stepHistory(a),
+    stepAI(a),
+    stepSimulator(d.simulation),
+    stepMarkets(a, d),
+    links(info),
+  ].join("");
+  const toAi = $("dBody").querySelector("[data-go-ai]");
+  if (toAi) toAi.addEventListener("click", () => {
+    if (!wide.matches) history.back();
+    showView("ai");
+  });
   drawPriceChart(a.chart_series || []);
   bindSimulator(d.simulation);
 }
@@ -377,7 +431,13 @@ function stepHistory(a) {
         <div><dt>Mediana 14d</dt><dd>${pct(t.median_return_14d_pct)}</dd></div>
         <div><dt>Puntaje</dt><dd>${esc(a.opportunity_score)}</dd></div>
       </dl>
-      <p class="fineprint">${h.source === "cmc" ? `${esc(h.points)} días de histórico real de CoinMarketCap.` : "Histórico de ejemplo."}</p>
+      <p class="fineprint">${
+        h.source === "cmc"
+          ? `${esc(h.points)} días de histórico de CoinMarketCap.`
+          : h.source === "cmc_snapshot"
+            ? `${esc(h.points)} días de histórico de CoinMarketCap, hasta el ${esc(stamp(h.as_of))}.`
+            : "Histórico de ejemplo."
+      }</p>
     </details>`;
   if (!n) {
     return `<section class="step"><h3 class="step-q"><span class="step-n">2</span>¿Qué pasó antes?</h3><p class="hint">Sin casos parecidos en 6 meses.</p>${numbers}</section>`;
@@ -396,11 +456,11 @@ function stepHistory(a) {
 
 function stepSimulator(sim) {
   if (!sim || !sim.available) {
-    return `<section class="step"><h3 class="step-q"><span class="step-n">3</span>Pruébalo sin arriesgar</h3><p class="hint">Poca historia para simular.</p></section>`;
+    return `<section class="step"><h3 class="step-q"><span class="step-n">4</span>Pruébalo sin arriesgar</h3><p class="hint">Poca historia para simular.</p></section>`;
   }
   return `
     <section class="step">
-      <h3 class="step-q"><span class="step-n">3</span>Pruébalo sin arriesgar</h3>
+      <h3 class="step-q"><span class="step-n">4</span>Pruébalo sin arriesgar</h3>
       <p class="hint">Si hubieras empezado el ${esc(day(sim.start_date))} con…</p>
       <div class="sim-amount">
         <output id="simOut" for="simRange">${"$" + state.amount}</output>
@@ -471,7 +531,7 @@ function renderSim(sim) {
 function stepMarkets(a, d) {
   const markets = (d.markets || []).slice(0, 4);
   const cmc = safeUrl(d.cmc_markets_url);
-  const dex = d.markets_source === "dex_api";
+  const dex = d.markets_source === "dex_api" || d.markets_source === "dex_snapshot";
   const rows = markets
     .map((m) => {
       const link = safeUrl(m.market_url);
@@ -496,8 +556,10 @@ function stepMarkets(a, d) {
     .join("");
   return `
     <section class="step">
-      <h3 class="step-q"><span class="step-n">4</span>¿Dónde se compra?</h3>
-      ${markets.length ? `<p class="hint">${dex ? "Exchanges descentralizados · % frente al precio de CMC" : "% frente al precio de CMC"}</p><ul class="markets">${rows}</ul>` : `<p class="hint">Sin pares on-chain en Ethereum, Solana o Base.</p>`}
+      <h3 class="step-q"><span class="step-n">5</span>¿Dónde se compra?</h3>
+      ${markets.length ? `<p class="hint">${dex ? "Exchanges descentralizados · % frente al precio de CMC" : "% frente al precio de CMC"}${
+        d.markets_source === "dex_snapshot" ? ` · datos del ${esc(stamp(d.markets_as_of))}` : ""
+      }</p><ul class="markets">${rows}</ul>` : `<p class="hint">Sin pares on-chain en Ethereum, Solana o Base.</p>`}
       ${cmc ? `<a class="m-go quiet" href="${esc(cmc)}" target="_blank" rel="noopener noreferrer">Más mercados en CoinMarketCap</a>` : ""}
     </section>`;
 }
@@ -514,6 +576,181 @@ function links(info) {
       <div class="icon-links">${items.map(([ico, label, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer" aria-label="${label}" title="${label}">${ico}</a>`).join("")}</div>
     </section>`;
 }
+
+/* ---------- Vela AI ---------- */
+const ACTION = {
+  buy: { label: "Comprar", cls: "cheap" },
+  wait: { label: "Esperar", cls: "normal" },
+  avoid: { label: "Evitar", cls: "pricey" },
+};
+const CONFIDENCE = { high: "alta", medium: "media", low: "baja" };
+
+function ring(prob, size = 92) {
+  const pctv = Math.round(prob * 100);
+  const cls = prob >= 0.55 ? "cheap" : prob <= 0.45 ? "pricey" : "normal";
+  return `
+    <svg class="ring ${cls}" viewBox="0 0 36 36" width="${size}" height="${size}" role="img" aria-label="${pctv}% de probabilidad de subir">
+      <circle cx="18" cy="18" r="15.9" class="ring-track"/>
+      <circle cx="18" cy="18" r="15.9" class="ring-fill" pathLength="100" stroke-dasharray="${pctv} 100"/>
+      <text x="18" y="20.5" text-anchor="middle">${pctv}%</text>
+    </svg>`;
+}
+
+function stepAI(a) {
+  const ai = a.ai;
+  if (!ai) {
+    return `<section class="step"><h3 class="step-q"><span class="step-n">3</span>¿Qué dice la IA?</h3><p class="hint">Hace falta más historia para esta cripto.</p></section>`;
+  }
+  const act = ACTION[ai.action];
+  return `
+    <section class="step">
+      <h3 class="step-q"><span class="step-n">3</span>¿Qué dice la IA?</h3>
+      <div class="ai-verdict">
+        ${ring(ai.probability)}
+        <div>
+          <span class="pill big ${act.cls}">${act.label}</span>
+          <p class="hint">Probabilidad de que suba en 14 días</p>
+        </div>
+      </div>
+      <ul class="reasons">
+        ${ai.reasons
+          .map((r) => `<li class="${r.effect}"><span aria-hidden="true">${r.effect === "up" ? "↑" : "↓"}</span>${esc(r.text)}</li>`)
+          .join("")}
+      </ul>
+      <button type="button" class="link-btn" data-go-ai>Ver cómo le ha ido al Piloto IA</button>
+    </section>`;
+}
+
+async function loadAI() {
+  const el = $("aiBody");
+  try {
+    const d = await api("/api/ai");
+    el.innerHTML = renderAI(d);
+    const ap = d.autopilot;
+    drawChart($("aiChart"), [
+      { values: ap.hold, color: "#8994A1", width: 2, dash: "4 4" },
+      { values: ap.equity, color: "#17202B", width: 2.6 },
+    ], {
+      markers: ap.trades.map((t) => ({
+        x: ap.dates.indexOf(t.date) / Math.max(1, ap.dates.length - 1),
+        cls: t.type === "buy" ? "#1F7A6D" : "#B23A6B",
+        hollow: t.type !== "buy",
+      })),
+    });
+    bindRows(el);
+  } catch (err) {
+    el.innerHTML = `<p class="empty">${esc(err.message)}</p>`;
+  }
+}
+
+function renderAI(d) {
+  const ap = d.autopilot;
+  const ev = d.evaluation;
+  const cap = ap.capital;
+  const win = ap.final >= ap.hold_final;
+  const holding = ap.holding_now || [];
+  const today = (d.today || []).slice(0, 8);
+  const weeks = ap.holdings_per_week || [];
+  const cashFrom = (() => {
+    let i = weeks.length;
+    while (i > 0 && weeks[i - 1] === 0) i--;
+    return i < weeks.length ? ap.dates[i * ap.rules.rebalance_days] : null;
+  })();
+
+  const status = holding.length
+    ? `<div class="ai-status"><span class="pill big cheap">Invertido</span><div class="coins">${holding.map((h) => coinImg(h.id, h.symbol)).join("")}</div></div>`
+    : `<div class="ai-status"><span class="pill big normal">En efectivo</span><span class="hint">Hoy ninguna cripto supera el ${Math.round(d.thresholds.buy * 100)}%</span></div>`;
+
+  return `
+    <div class="ai-grid">
+      <div class="ai-main">
+        <div class="ai-head">
+          <h1 class="view-title">Piloto IA</h1>
+          ${status}
+        </div>
+        <p class="hint">Con ${money(cap)} virtuales, del ${esc(day(ap.start))} al ${esc(day(ap.end))}, en semanas que no había visto:</p>
+        <div class="sim-results">
+          <div class="sim-card ${win ? "win" : ""}">
+            <span class="ico" aria-hidden="true">${ICON_AI}</span>
+            <small>Piloto IA</small><strong>${money(ap.final)}</strong>
+            <span class="${ap.final >= cap ? "t-cheap" : "t-pricey"}">${pct((ap.final / cap - 1) * 100)}</span>
+          </div>
+          <div class="sim-card ${win ? "" : "win"}">
+            <span class="ico" aria-hidden="true">${ICON.wait}</span>
+            <small>Comprar y esperar</small><strong>${money(ap.hold_final)}</strong>
+            <span class="${ap.hold_final >= cap ? "t-cheap" : "t-pricey"}">${pct((ap.hold_final / cap - 1) * 100)}</span>
+          </div>
+        </div>
+        <div class="chart"><svg id="aiChart" viewBox="0 0 400 150" preserveAspectRatio="none" role="img" aria-label="Cartera del Piloto IA frente a comprar y esperar"></svg></div>
+        <div class="legend"><span class="l-solid">Piloto IA</span><span class="l-dash">Esperando</span><span class="l-up">Compra</span><span class="l-down">Venta</span></div>
+
+        <div class="weeks" aria-label="Criptos en cartera cada semana">
+          ${weeks
+            .map((n, i) => `<span class="${n ? "in" : "out"}" style="--n:${n / ap.rules.max_holdings}" title="${esc(day(ap.dates[i * ap.rules.rebalance_days]))}: ${n ? `${n} cripto${n > 1 ? "s" : ""}` : "efectivo"}"></span>`)
+            .join("")}
+        </div>
+        <div class="weeks-legend"><span>${esc(day(ap.start))}</span><span>${cashFrom ? `En efectivo desde el ${esc(day(cashFrom))}` : "Cada barra es una semana"}</span><span>${esc(day(ap.end))}</span></div>
+      </div>
+
+      <div class="ai-side">
+        <h2 class="sub-title">Hoy, según la IA</h2>
+        <ol class="rows ai-rows">
+          ${today
+            .map((t) => {
+              const act = ACTION[t.action];
+              const pv = Math.round(t.probability * 100);
+              return `
+              <li class="row row-search" tabindex="0" role="button" data-open="${esc(t.id)}" aria-label="${esc(t.name)}: ${act.label}, ${pv}%">
+                ${coinImg(t.id, t.symbol)}
+                <div>
+                  <span class="r-name">${esc(t.name)}</span>
+                  <div class="pbar"><i class="${act.cls}" style="width:${pv}%"></i></div>
+                </div>
+                <div class="r-right"><span class="pill ${act.cls}">${act.label}</span><div class="r-chg">${pv}%</div></div>
+              </li>`;
+            })
+            .join("")}
+        </ol>
+
+        <h2 class="sub-title">Boletín de la IA</h2>
+        <div class="report">
+          <div class="bar-row"><span>Acierta</span><div class="hbar"><i style="width:${(ev.accuracy * 100).toFixed(0)}%"></i></div><b>${Math.round(ev.accuracy * 100)}%</b></div>
+          <div class="bar-row muted"><span>Decir siempre lo mismo</span><div class="hbar"><i style="width:${(ev.naive_accuracy * 100).toFixed(0)}%"></i></div><b>${Math.round(ev.naive_accuracy * 100)}%</b></div>
+          <p class="hint"><span class="pill ${d.confidence === "high" ? "cheap" : d.confidence === "medium" ? "normal" : "warn"}">Confianza ${CONFIDENCE[d.confidence]}</span>
+          ${d.confidence === "low" ? "Todavía no elige ganadoras mejor que el azar. Su fuerte es saber cuándo salir." : "Acierta más que una regla fija."}</p>
+        </div>
+
+        <details class="numbers">
+          <summary>¿Cómo aprende?</summary>
+          <p class="hint">Cada semana se vuelve a entrenar con todo lo que ya pasó: 12 meses de precios diarios de ${esc(ev.coins)} criptos de CoinMarketCap. Solo se evalúa en semanas que no había visto. Compra hasta ${esc(ap.rules.max_holdings)} criptos que superen el ${Math.round(d.thresholds.buy * 100)}% y cobra ${(ap.rules.fee * 100).toFixed(1)}% por operación.</p>
+          <div class="legend"><span class="l-up">Empuja a comprar</span><span class="l-down">Empuja a evitar</span></div>
+          <div class="weights">
+            ${d.weights
+              .slice(0, 8)
+              .map((w) => `<div class="bar-row"><span>${esc(FEATURE_NAME[w.feature] || w.feature)}</span><div class="wbar ${w.weight >= 0 ? "pos" : "neg"}"><i style="width:${Math.min(100, Math.abs(w.weight) * 120)}%"></i></div></div>`)
+              .join("")}
+          </div>
+          <p class="fineprint">Regresión logística · AUC ${esc(ev.auc.toFixed(2))} · ${esc(ev.test_rows)} predicciones evaluadas</p>
+        </details>
+      </div>
+    </div>`;
+}
+
+const ICON_AI = '<svg viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/></svg>';
+const FEATURE_NAME = {
+  z30: "Distancia a su mes",
+  z90: "Distancia a 3 meses",
+  rsi: "RSI",
+  pct90: "Posición en 90 días",
+  ret1: "Ayer",
+  ret7: "Última semana",
+  ret30: "Último mes",
+  vol30: "Volatilidad",
+  dd90: "Caída desde el máximo",
+  volratio: "Volumen",
+  btc7: "Bitcoin, semana",
+  btc30: "Bitcoin, mes",
+};
 
 /* ---------- Charts ---------- */
 function drawChart(svg, lines, opts = {}) {
@@ -635,7 +872,7 @@ function setupAlerts() {
 
 function browserNotify(title, body) {
   if ("Notification" in window && Notification.permission === "granted") {
-    new Notification(title, { body, icon: "/static/assets/icon-192.png?v=7" });
+    new Notification(title, { body, icon: "/static/assets/icon-192.png?v=9" });
   }
 }
 
@@ -692,8 +929,9 @@ async function loadCalls() {
       <div><strong>${credits}</strong><small>créditos gastados</small></div>`;
     el.innerHTML = calls
       .map((c) => {
-        const tag = c.mode === "error" ? "error" : c.mode === "live" ? "live" : "";
-        const label = c.mode === "error" ? "error" : c.from_cache ? "caché" : c.mode === "live" ? "en vivo" : c.mode;
+        const planGap = c.mode === "error" && /plan/i.test(JSON.stringify(c.sample_snippet || ""));
+        const tag = planGap ? "plan" : c.mode === "error" ? "error" : c.mode === "live" ? "live" : "";
+        const label = planGap ? "fuera del plan" : c.mode === "error" ? "error" : c.from_cache ? "caché" : c.mode === "live" ? "en vivo" : c.mode;
         return `
           <li>
             <div class="c-top"><code>GET ${esc(c.endpoint)}</code><span class="tag ${tag}">${esc(label)}</span></div>
@@ -710,9 +948,26 @@ async function loadCalls() {
 }
 
 /* ---------- Start ---------- */
+wide.addEventListener("change", () => {
+  const sheet = $("sheet");
+  document.body.style.overflow = "";
+  if (wide.matches) {
+    if (state.detail) sheet.hidden = false;
+    else if (state.radar?.assets?.length) openDetail(state.radar.assets[0].id);
+  } else if (!sheet.classList.contains("open") || !state.detail) {
+    sheet.hidden = true;
+  }
+});
+
 window.addEventListener("DOMContentLoaded", () => {
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
   if (location.hash === "#detalle") history.replaceState(null, "", location.pathname);
+  if (wide.matches) {
+    // Desktop: show the detail panel's loading skeleton right away, not an empty half-screen.
+    $("sheet").hidden = false;
+    $("sheet").classList.add("open");
+    $("dBody").innerHTML = `<div class="row ghost tall"></div><div class="row ghost tall"></div>`;
+  }
   setupNav();
   setupSearch();
   setupSheet();
